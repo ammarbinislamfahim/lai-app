@@ -3,11 +3,11 @@
 ; Installs per-user into %LOCALAPPDATA%\Programs\LeafAreaAnalyzer with
 ; PrivilegesRequired=lowest (no Administrator privileges required).
 ; Built automatically in GitHub Actions on windows-latest:
-;   iscc /DMyAppVersion=1.5.6 installer.iss
+;   iscc /DMyAppVersion=1.6.0 installer.iss
 ; ==============================================================================
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.6"
+  #define MyAppVersion "1.6.0"
 #endif
 
 #define MyAppName "LeafArea & LAI Analyzer"

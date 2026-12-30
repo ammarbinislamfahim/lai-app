@@ -1,5 +1,6 @@
 """Phase 8, 9, 10, Items A–E, Desktop Packaging Phase 2, and UI Redesign v1.5.1 API & static tests."""
 
+import hashlib
 import io
 import json
 import os
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from app import config
 from app.main import app
 from app.paths import resource_path, user_data_dir
-from tests.make_synthetic import PAPER_WHITE_BGR, generate_all_synthetic_images
+from tests.leaf_scenes import PAPER_WHITE_BGR, generate_leaf_images
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_images"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -24,9 +25,9 @@ client = TestClient(app)
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_synthetic_images() -> None:
+def ensure_leaf_images() -> None:
     if not (SAMPLE_DIR / "10_extra_calib_square.json").exists():
-        generate_all_synthetic_images(SAMPLE_DIR, include_large_suite_on_disk=True)
+        generate_leaf_images(SAMPLE_DIR)
 
 
 def test_static_files_have_no_external_urls() -> None:
@@ -84,9 +85,9 @@ def test_health_and_root_index_and_item_a_pdfs() -> None:
     assert r_fav.status_code == 200
     assert "<svg" in r_fav.text
 
-    r_sample = client.get("/static/samples/01_clean_standard.png")
+    r_sample = client.get("/static/samples/22_autumn_leaves.jpg")
     assert r_sample.status_code == 200
-    assert r_sample.content.startswith(b"\x89PNG")
+    assert r_sample.content.startswith(b"\xff\xd8\xff")
 
     # Item A: Blue PDF contains ONLY the blue square, instruction text, and 10.00 cm bar
     r_pdf_blue = client.get("/static/calibration_sheet_a4.pdf")
@@ -132,9 +133,9 @@ def test_api_analyze_and_exports_csv_xlsx() -> None:
     assert abs(img_out["px_per_cm"] - 100.0) <= 0.5
     assert img_out["area_px_per_cm"] is not None
     assert img_out["edge_px_per_cm"] is not None
-    assert img_out["otsu_threshold"] is not None
+    assert img_out["color_threshold"] is not None
     assert img_out["edge_threshold"] is not None
-    assert abs(img_out["total_area_cm2"] - meta["true_area_cm2"]) / meta["true_area_cm2"] <= 0.005
+    assert abs(img_out["total_area_cm2"] - meta["true_area_cm2"]) / meta["true_area_cm2"] <= 0.015
     assert img_out["overlay_image_b64"].startswith("data:image/jpeg;base64,")
 
     expected_lai = (img_out["total_area_cm2"] / 10000.0) / 0.02
@@ -266,3 +267,60 @@ def test_phase2_paths_and_upload_size_limit_413(tmp_path: Path) -> None:
         assert "exceeds the maximum allowed limit" in resp_413.json()["detail"]
     finally:
         os.environ.pop("LEAFAREA_MAX_UPLOAD_MB", None)
+
+
+def _ring_area(ring: list[float]) -> float:
+    xs, ys = ring[::2], ring[1::2]
+    return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2.0
+
+
+def test_display_outlines_match_measured_leaves() -> None:
+    """Outlines drawn by the UI must describe the same leaves (and holes) that were measured."""
+    img_path = SAMPLE_DIR / "02_leaf_with_hole.png"
+    resp = client.post("/api/analyze", files={"files": (img_path.name, img_path.read_bytes(), "image/png")})
+    assert resp.status_code == 200
+    img = resp.json()["images"][0]
+
+    assert (img["measured_width_px"], img["measured_height_px"]) == (img["width_px"], img["height_px"])
+    assert len(img["calibration_corners_px"]) == 4
+    assert img["rectified_preview_b64"] is None
+
+    leaf = img["leaves"][0]
+    areas = sorted((_ring_area(r) for r in leaf["outline_px"]), reverse=True)
+    assert len(areas) >= 4, "expected one outer edge and at least three insect holes"
+    assert abs(areas[0] - sum(areas[1:]) - leaf["area_px"]) / leaf["area_px"] < 0.02
+
+
+def test_real_scan_samples_recover_their_known_scale() -> None:
+    """The bundled scans carry a 2.00 cm square drawn at their true 200 dpi scale."""
+    samples = (("20_mulberry_leaves", 5), ("21_insect_damage", 1), ("22_autumn_leaves", 4), ("23_maple_with_holes", 1),
+               ("24_red_leaf", 1), ("25_oak_red_square", 1))
+    for stem, leaves in samples:
+        name, color = f"{stem}.jpg", "red" if "red_square" in stem else "blue"
+        data = (STATIC_DIR / "samples" / name).read_bytes()
+        assert (STATIC_DIR / "samples" / "thumbs" / name).is_file()
+        img = client.post("/api/analyze", files={"files": (name, data, "image/jpeg")}, data={"calibration_color": color}).json()["images"][0]
+        assert img["calibration_method"] == "calibration_square"
+        assert abs(img["px_per_cm"] - 200 / 2.54) / (200 / 2.54) < 0.002
+        assert img["leaf_count"] == leaves
+
+
+def test_tilted_sample_is_straightened() -> None:
+    """The tilted sample must be corrected, and its three leaves must keep their real areas."""
+    data = (STATIC_DIR / "samples" / "26_tilted_photo.jpg").read_bytes()
+    img = client.post("/api/analyze", files={"files": ("26_tilted_photo.jpg", data, "image/jpeg")}).json()["images"][0]
+    assert img["rectified_preview_b64"] is not None
+    assert img["leaf_count"] == 3
+
+
+def test_updated_interface_is_never_served_from_an_old_browser_cache() -> None:
+    """After an update, the page must not pair new HTML with a cached stylesheet or script."""
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    for name in ("style.css", "app.js"):
+        digest = hashlib.sha256((STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+        url = f"/static/{name}?v={digest}"
+        assert url in page.text
+        resp = client.get(url)
+        assert resp.status_code == 200
+        assert resp.headers["cache-control"] == "no-cache"

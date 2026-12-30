@@ -118,6 +118,8 @@ def evaluate_quality(
         calibration.method_used != "calibration_square"
         or low_res
         or segmentation.border_objects_removed > 0
+        or segmentation.glare_patches_filled > 0
+        or segmentation.lace_leaves > 0
         or measurement.touching_leaves_detected
     ):
         if confidence == "HIGH":

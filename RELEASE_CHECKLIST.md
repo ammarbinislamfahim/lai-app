@@ -6,6 +6,7 @@ Follow every step below in order before publishing a new release tag (`vX.Y.Z`):
   - [ ] Bump `SOFTWARE_VERSION` in `app/config.py` (for example, `"1.4.0"`).
   - [ ] Update `version` and `date-released` in `CITATION.cff` to match `app/config.py`.
   - [ ] Verify no hardcoded old version strings remain in `README_USER.md` or `README.md`.
+  - [ ] In `README.md`, remove the "not released yet" note under Quick start and the same words in the Release notes heading.
 
 - [ ] **2. Dependency & Lock File Audit**
   - [ ] Confirm `.python-version` matches the target Python minor release (`3.11`).
@@ -14,7 +15,7 @@ Follow every step below in order before publishing a new release tag (`vX.Y.Z`):
 - [ ] **3. Local Accuracy, Memory & Packaging Verification (Kali Linux)**
   - [ ] Run `./build_linux.sh` and confirm:
     - [ ] All unit, calibration, segmentation, API, and 12 MP memory tests (`< 1 GB` peak) pass with 0 failures.
-    - [ ] Mean clean synthetic bias is `< 0.05%` and all 76 synthetic scenes pass their error bounds.
+    - [ ] All real-leaf test photos pass their error bounds (0.5% at 50 px/cm or more, 1% below; mean bias under 0.3%).
     - [ ] `dist/LeafAreaAnalyzer-vX.Y.Z-linux-x86_64.tar.gz` and `.sha256` are generated.
   - [ ] Run `.venv/bin/pytest tests/test_packaged.py -v -s` and confirm:
     - [ ] Packaged binary reports `version == config.SOFTWARE_VERSION` on `/api/health`.

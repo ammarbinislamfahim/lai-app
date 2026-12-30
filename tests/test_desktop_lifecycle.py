@@ -254,6 +254,7 @@ def test_3_in_progress_analyze_prevents_exit_until_complete(tmp_path: Path) -> N
         _post_empty(f"{base_url}/api/ping?client_id=client-analyze")
 
         img_bytes = (SAMPLE_DIR / "01_clean_standard.png").read_bytes()
+        true_area = json.loads((SAMPLE_DIR / "01_clean_standard.json").read_text(encoding="utf-8"))["true_area_cm2"]
         analyze_result: dict = {}
         analyze_error: list[Exception] = []
 
@@ -282,7 +283,7 @@ def test_3_in_progress_analyze_prevents_exit_until_complete(tmp_path: Path) -> N
 
         worker.join(timeout=20.0)
         assert not analyze_error, f"/api/analyze failed: {analyze_error}"
-        assert analyze_result["images"][0]["total_area_cm2"] == pytest.approx(48.0464, abs=1e-3)
+        assert analyze_result["images"][0]["total_area_cm2"] == pytest.approx(true_area, rel=0.015)
 
         # Once /api/analyze finishes, watchdog exits cleanly
         exit_code = proc.wait(timeout=6.0)

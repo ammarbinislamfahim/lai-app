@@ -9,7 +9,7 @@ from typing import Final
 
 # Application metadata (single source of truth for version across CLI, UI, exports, and installers)
 SOFTWARE_NAME: Final[str] = "LeafArea & LAI Analyzer"
-SOFTWARE_VERSION: Final[str] = "1.5.6"
+SOFTWARE_VERSION: Final[str] = "1.6.0"
 
 # Phase 2 Packaging: Configurable upload size limit (default 60 MB)
 MAX_UPLOAD_MB: int = int(os.environ.get("LEAFAREA_MAX_UPLOAD_MB", "60"))
@@ -73,9 +73,46 @@ SEG_ILLUM_FALLBACK_DILATE_FRAC: Final[float] = 0.03        # Fallback dilation: 
 SEG_ILLUM_SIGMA_FRAC: Final[float] = 0.10                  # Gaussian sigma = 10% of small image short side
 SEG_ILLUM_MIN_WEIGHT: Final[float] = 1e-3                  # Minimum GaussianBlur(w) weight before fallback fill
 SEG_BG_PERCENTILE: Final[float] = 90.0                     # High-brightness percentile to estimate paper Lab color
+# The next two, and the SHADOW_ limits below, are used by calibration.py to find extra calibration squares
 SEG_WEIGHT_LAB_DIST: Final[float] = 0.65                   # Weight of CIELAB color/lightness distance from white background
 SEG_WEIGHT_EXG: Final[float] = 0.35                        # Weight of Excess Green / chromaticity index
-EDGE_REFINE_RADIUS_PX: Final[int] = 3                      # 3 px erosion/dilation band for edge midpoint refinement (Item 3)
+SEG_ILLUM_OFF_AXIS: Final[float] = 12.0                    # RGB distance off the paper's colour axis that marks pale tissue
+EDGE_REFINE_RADIUS_PX: Final[int] = 3                      # Edges sit midway between tissue and background within 3 px
+EDGE_REFINE_MAX_PASSES: Final[int] = 3                     # Passes until the edges settle
+
+# Telling leaf from paper and shadow (CIELAB units, L* 0..100)
+SEG_PAPER_PERCENTILE: Final[float] = 80.0         # Paper colour is taken from the brightest 20 % of the sheet
+SEG_MIN_COLOR_DIST: Final[float] = 5.0            # Smallest colour distance from paper that can be leaf
+SEG_NOISE_P50_TO_P95: Final[float] = 2.1          # Median to 95th percentile of 2D colour noise
+SEG_NOISE_FACTOR: Final[float] = 1.6              # Colour threshold in multiples of that noise level
+SEG_CLEAR_MARGIN: Final[float] = 7.0              # A region needs some tissue this far above the threshold
+SEG_FRINGE_SHARE: Final[float] = 0.15             # Fainter than this share of the leaf's contrast is a JPEG fringe
+SEG_FRINGE_MAX_RGB: Final[float] = 40.0           # ... but never drop anything this far from paper
+SEG_VERY_DARK_L: Final[float] = 55.0              # This much darker than paper is tissue whatever its colour
+COLOR_PER_DARK_LEAF: Final[float] = 0.15          # Extra colour needed per unit of darkness, for leaf-like colours
+COLOR_PER_DARK_EVEN: Final[float] = 0.40          # ... where red, green and blue are dimmed alike, as in a shadow
+COLOR_PER_DARK_BLUISH: Final[float] = 0.60        # ... where blue is dimmed least, as in a shadow under open sky
+SHADOW_MIN_EVENNESS: Final[float] = 0.40          # Least / most dimmed channel above which dimming counts as even
+
+# Telling holes from shiny patches
+HOLE_MIN_PAPER_FRACTION: Final[float] = 0.20      # A hole shows paper on at least this share of its area
+GLARE_RIM_NEAR_CM: Final[float] = 0.03            # Tissue colour this far from the rim ...
+GLARE_RIM_FAR_CM: Final[float] = 0.25             # ... is compared with tissue this far from it
+GLARE_MAX_RIM_SHARPNESS: Final[float] = 0.65      # Real holes measure 0.74 or more even when blurred, most glare 0.56 or less
+GLARE_MAX_AREA_CM2: Final[float] = 4.0            # Never fill a gap larger than this
+
+# Lace-like (skeleton) leaves
+LACE_WORK_PX_PER_CM: Final[float] = 60.0          # Working resolution
+LACE_MIN_VEIN_DEPTH: Final[int] = 6               # Gray levels a vein is darker than its surroundings
+LACE_MIN_AREA_CM2: Final[float] = 1.0
+LACE_MAX_SOLID_FRACTION: Final[float] = 0.40      # More solid tissue than this is an ordinary, damaged leaf
+LACE_MAX_GAP_CM2: Final[float] = 0.10             # Size of a gap between veins
+LACE_MIN_GAPS_PER_CM2: Final[float] = 5.0
+
+# Crumbs broken off a pale stalk belong to the leaf beside them
+FRAGMENT_MAX_AREA_CM2: Final[float] = 0.5
+FRAGMENT_MAX_SHARE: Final[float] = 0.03           # At most this share of the leaf's area
+FRAGMENT_MAX_GAP_CM: Final[float] = 0.15
 
 # Shadow rejection parameters in CIELAB & Excess Green
 SHADOW_MAX_CHROMA_AB: Final[float] = 9.5          # Maximum Lab chroma sqrt(a_diff^2 + b_diff^2) for a neutral gray shadow
@@ -89,7 +126,9 @@ BORDER_MARGIN_PX: Final[int] = 2                  # Pixel margin from image edge
 
 # Phase 5: Connected Components & Measurement
 CC_CONNECTIVITY: Final[int] = 8                   # 8-connectivity for connectedComponentsWithStats
-MERGED_LEAF_MAX_SOLIDITY: Final[float] = 0.95     # Pre-filter solidity above which an object is convex (cannot be pinched)
+MERGED_LEAF_WORK_PX_PER_CM: Final[float] = 30.0   # Working resolution for the touching-leaves check
+MERGED_LEAF_MIN_GAIN: Final[float] = 0.06         # Cutting touching leaves apart makes the parts this much more convex
+MERGED_LEAF_MIN_SHARE: Final[float] = 0.12        # Each part must hold at least this share of the area
 MERGED_LEAF_AREA_MULTIPLIER: Final[float] = 2.6   # Area > 2.6x median leaf area in multi-leaf batches
 WATERSHED_MIN_PEAK_DIST_CM: Final[float] = 0.6    # Minimum distance between leaf centers for watershed splitting
 
@@ -100,7 +139,7 @@ CM2_PER_M2: Final[float] = 10000.0                # 1 m^2 = 10,000 cm^2
 LOW_RESOLUTION_PX_PER_CM: Final[float] = 50.0     # Warn if scale < 50 px/cm
 EDGE_UNCERTAINTY_PX: Final[float] = 0.5           # Half-pixel edge uncertainty per perimeter pixel
 MAX_REASONABLE_LEAF_AREA_FRACTION: Final[float] = 0.60  # Warn if leaf area exceeds 60% of total image area
-MIN_CONTRAST_FOREGROUND_SCORE: Final[float] = 18.0      # Warn if Otsu foreground/background separation is weak
+MIN_CONTRAST_FOREGROUND_SCORE: Final[float] = 30.0      # Warn if leaf and paper are closer than this in RGB
 
 # Display rounding rules (Rule 8: float64 internally, round only for display)
 DISPLAY_DECIMALS_CM2: Final[int] = 2

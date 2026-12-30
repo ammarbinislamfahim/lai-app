@@ -1,24 +1,17 @@
 {
   "image_filename": "03_mild_gaussian_noise.png",
-  "description": "Standard shapes with mild Gaussian sensor noise (sigma=4.5)",
+  "description": "Scene 01 with sensor noise (sigma 4.5)",
   "width_px": 3000,
   "height_px": 2000,
   "true_px_per_cm": 100.0,
   "calib_side_cm": 2.0,
   "calib_color": "blue",
   "true_leaf_count": 4,
-  "true_total_pixels": 480464,
-  "true_area_cm2": 48.0464,
-  "per_leaf_areas_px": [
-    120000,
-    101765,
-    114768,
-    143931
-  ],
+  "true_area_cm2": 89.09303892974759,
   "per_leaf_areas_cm2": [
-    12.0,
-    10.1765,
-    11.4768,
-    14.3931
+    21.315049718413484,
+    28.05910881047877,
+    15.846432730090472,
+    23.872447670764863
   ]
 }

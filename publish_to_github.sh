@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# One-Command GitHub Publisher for Leaf Area & LAI Analyzer (v1.5.6)
+# One-Command GitHub Publisher for Leaf Area & LAI Analyzer (v1.6.0)
 # Usage:
 #   ./publish_to_github.sh
 #   (or: ./publish_to_github.sh ammarbinislamfahim lai-app)
