@@ -86,9 +86,10 @@ Accurate leaf area measurement depends on an accurate physical scale ($\text{pix
 
 ### Reading the CSV and Excel (`.xlsx`) Exports
 Click **Download CSV** or **Download Excel** to save a permanent spreadsheet record containing:
-- **One row per detected leaf** (`Leaf_Number = 1, 2, ...`) with its exact `Leaf_Area_cm2`, `Pixel_Count`, `Length_cm`, `Width_cm`, `Perimeter_cm`, `Solidity`, `Centroid_X_px`, `Centroid_Y_px`, and `Possible_Touching_Leaves` (`Yes`/`No`), plus
-- **A final `TOTAL` row** summarizing the total leaf area, pixel count, and sample LAI,
-- Full audit metadata on every row: `Scale_px_per_cm`, `Scale_Area_px_per_cm`, `Scale_Edge_px_per_cm`, `Calibration_Method`, `Color_Threshold`, `Edge_Threshold`, `Confidence`, `Warnings`, `Software_Version` (`LeafArea & LAI Analyzer v1.6.0`), and `Date_Time_UTC`.
+- **One row per detected leaf** (`Leaf_Number = 1, 2, ...`) with its `Area_cm2`, `Area_px`, `Length_cm`, `Width_cm`, `Perimeter_cm`, `Solidity` and `Possible_Touching` (`True`/`False`), plus
+- **A final `TOTAL` row** with the total leaf area, pixel count and sample LAI,
+- **A summary of each photo and of the whole sample**, with leaf count, total area, uncertainty, mean, standard deviation and LAI,
+- Audit columns on every leaf row: `Scale_px_per_cm`, `Scale_Area_px_per_cm`, `Scale_Edge_px_per_cm`, `Calibration_Method`, `Color_Threshold`, `Edge_Threshold`, `Confidence`, `Warnings`, `Software_Version` (`LeafArea & LAI Analyzer v1.6.0`), and `Date_Time_UTC`.
 
 ---
 

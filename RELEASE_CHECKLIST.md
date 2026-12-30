@@ -6,6 +6,7 @@ Follow every step below in order before publishing a new release tag (`vX.Y.Z`):
   - [ ] Bump `SOFTWARE_VERSION` in `app/config.py` (for example, `"1.4.0"`).
   - [ ] Update `version` and `date-released` in `CITATION.cff` to match `app/config.py`.
   - [ ] Verify no hardcoded old version strings remain in `README_USER.md` or `README.md`.
+  - [ ] In `README.md`, remove the "not released yet" note under Quick start and the same words in the Release notes heading.
 
 - [ ] **2. Dependency & Lock File Audit**
   - [ ] Confirm `.python-version` matches the target Python minor release (`3.11`).
