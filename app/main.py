@@ -740,7 +740,7 @@ async def analyze_images(
             batch_summary=batch_summary,
         )
 
-        session_dict = response_obj.dict()
+        session_dict = response_obj.model_dump()
         for img_d in session_dict["images"]:
             img_d.pop("original_preview_b64", None)
             img_d.pop("overlay_image_b64", None)
@@ -758,7 +758,7 @@ async def analyze_images(
 @app.get("/api/export/{session_id}")
 async def export_results(
     session_id: str,
-    format: str = Query("csv", regex="^(csv|xlsx)$"),
+    format: str = Query("csv", pattern="^(csv|xlsx)$"),
 ) -> Response:
     """Download analysis session results in CSV or XLSX format."""
     if session_id not in _SESSIONS:
