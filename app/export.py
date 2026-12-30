@@ -32,7 +32,7 @@ def _build_export_rows(session_data: dict[str, Any]) -> tuple[list[dict[str, Any
         area_px_per_cm = img_res.get("area_px_per_cm", px_per_cm)
         edge_px_per_cm = img_res.get("edge_px_per_cm")
         method = img_res.get("calibration_method", "")
-        otsu_thr = img_res.get("otsu_threshold")
+        color_thr = img_res.get("color_threshold")
         edge_thr = img_res.get("edge_threshold")
         conf = img_res.get("confidence", "")
         warnings_str = "; ".join(img_res.get("warnings", [])) or "None"
@@ -48,7 +48,7 @@ def _build_export_rows(session_data: dict[str, Any]) -> tuple[list[dict[str, Any
             "Scale_Area_px_per_cm": round(area_px_per_cm, 4) if area_px_per_cm is not None else None,
             "Scale_Edge_px_per_cm": round(edge_px_per_cm, 4) if edge_px_per_cm is not None else None,
             "Calibration_Method": method,
-            "Otsu_Threshold": round(otsu_thr, 4) if otsu_thr is not None else None,
+            "Color_Threshold": round(color_thr, 4) if color_thr is not None else None,
             "Edge_Threshold": round(edge_thr, 4) if edge_thr is not None else None,
             "Leaf_Count": img_res.get("leaf_count", 0),
             "Total_Leaf_Area_cm2": round(img_res.get("total_area_cm2", 0.0), 4),
@@ -85,7 +85,7 @@ def _build_export_rows(session_data: dict[str, Any]) -> tuple[list[dict[str, Any
                 "Scale_Area_px_per_cm": round(area_px_per_cm, 4) if area_px_per_cm is not None else None,
                 "Scale_Edge_px_per_cm": round(edge_px_per_cm, 4) if edge_px_per_cm is not None else None,
                 "Calibration_Method": method,
-                "Otsu_Threshold": round(otsu_thr, 4) if otsu_thr is not None else None,
+                "Color_Threshold": round(color_thr, 4) if color_thr is not None else None,
                 "Edge_Threshold": round(edge_thr, 4) if edge_thr is not None else None,
                 "Sample_LAI": round(batch_lai, 5) if batch_lai is not None else None,
                 "Confidence": conf,
@@ -123,9 +123,9 @@ def _build_export_rows(session_data: dict[str, Any]) -> tuple[list[dict[str, Any
             else None
         ),
         "Calibration_Method": single_img.get("calibration_method", "batch_aggregate") if single_img else "batch_aggregate",
-        "Otsu_Threshold": (
-            round(single_img["otsu_threshold"], 4)
-            if single_img and single_img.get("otsu_threshold") is not None
+        "Color_Threshold": (
+            round(single_img["color_threshold"], 4)
+            if single_img and single_img.get("color_threshold") is not None
             else None
         ),
         "Edge_Threshold": (
@@ -151,7 +151,7 @@ def _build_export_rows(session_data: dict[str, Any]) -> tuple[list[dict[str, Any
         "Scale_Area_px_per_cm": None,
         "Scale_Edge_px_per_cm": None,
         "Calibration_Method": "batch_aggregate",
-        "Otsu_Threshold": None,
+        "Color_Threshold": None,
         "Edge_Threshold": None,
         "Leaf_Count": batch_summary.get("total_leaf_count", total_leaf_count),
         "Total_Leaf_Area_cm2": round(batch_summary.get("total_leaf_area_cm2", total_leaf_area_cm2), 4),

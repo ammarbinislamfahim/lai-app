@@ -41,55 +41,64 @@ class MeasurementResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _has_narrow_neck_pinch(roi_mask: np.ndarray, solidity: float) -> bool:
-    """Check if an object has >=2 distinct interior leaf bodies separated by a narrow neck constriction.
+def _convexity(mask: np.ndarray) -> float:
+    """Share of its convex hull that a region fills."""
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return 1.0
+    hull = cv2.convexHull(np.vstack(contours))
+    return min(1.0, float(np.count_nonzero(mask)) / max(1.0, float(cv2.contourArea(hull))))
 
-    A single star, spiky, or deeply lobed leaf has low solidity (0.30-0.75) due to V-shaped
-    concavities between radiating points/lobes, but its Euclidean distance transform has a single
-    central core peak from which all spikes taper monotonically outward.
-    In contrast, two touching or overlapping leaves have >=2 distinct distance-transform peaks
-    (interior bodies) separated by a saddle/neck constriction where the distance transform drops
-    significantly below both peaks.
+
+def _is_several_leaves(roi_mask: np.ndarray, px_per_cm: float) -> bool:
+    """Check whether one object is really several leaves that touch, overlap or hang on one stalk.
+
+    The object is cut in two at its narrowest neck. If it was two leaves, both parts are clearly simpler (more convex)
+    than the whole. Cutting a single lobed or spiky leaf leaves two parts that are as ragged as before.
     """
-    if solidity > config.MERGED_LEAF_MAX_SOLIDITY:
+    factor = min(1.0, config.MERGED_LEAF_WORK_PX_PER_CM / px_per_cm)
+    m = cv2.resize(roi_mask * 255, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) > 127
+    m = np.pad(m, 2).astype(np.uint8)
+    contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
         return False
-    dist = cv2.distanceTransform(roi_mask, cv2.DIST_L2, 5)
-    max_d = float(np.max(dist))
-    if max_d < 12.0:
-        return False
+    cv2.drawContours(m, contours, -1, 1, thickness=-1)  # insect holes do not matter here
 
-    h, w = roi_mask.shape[:2]
-    for frac in (0.70, 0.60, 0.50, 0.40, 0.35):
-        thr = frac * max_d
-        if thr < 6.0:
+    dist = cv2.distanceTransform(m, cv2.DIST_L2, 5)
+    thickest = float(dist.max())
+    if thickest < 3.0:
+        return False
+    r = int(0.25 * thickest)
+    body = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    body_px = int(np.count_nonzero(body))
+    if body_px == 0:
+        return False
+    min_part = config.MERGED_LEAF_MIN_SHARE * body_px
+
+    # Without its stalks the object falls apart into several blades
+    pieces = cv2.connectedComponentsWithStats(body, connectivity=8)[2]
+    if np.count_nonzero(pieces[1:, cv2.CC_STAT_AREA] >= min_part) > 1:
+        return True
+
+    whole = _convexity(body)
+    if whole > 1.0 - config.MERGED_LEAF_MIN_GAIN:
+        return False
+    for level in np.arange(0.95, 0.04, -0.03) * thickest:
+        num, labels = cv2.connectedComponents((dist > level).astype(np.uint8), connectivity=8)
+        if num < 3:
             continue
-        _, cores = cv2.threshold(dist, thr, 255, cv2.THRESH_BINARY)
-        num_cc, cc_labels, cc_stats, _ = cv2.connectedComponentsWithStats(
-            cores.astype(np.uint8), connectivity=8
+        peaks = sorted(((float(dist[labels == i].max()), i) for i in range(1, num)), reverse=True)[:2]
+        if peaks[1][0] <= 0.4 * thickest:
+            continue
+        to_first, to_second = (
+            cv2.distanceTransform((labels != i).astype(np.uint8), cv2.DIST_L2, 5) for _, i in peaks
         )
-        if (num_cc - 1) < 2:
+        first, second = (body > 0) & (to_first <= to_second), (body > 0) & (to_first > to_second)
+        n1, n2 = int(np.count_nonzero(first)), int(np.count_nonzero(second))
+        if min(n1, n2) < min_part:
             continue
-
-        valid_peaks: list[tuple[float, float, float]] = []
-        for cid in range(1, num_cc):
-            if int(cc_stats[cid, cv2.CC_STAT_AREA]) < 16:
-                continue
-            comp_mask = cc_labels == cid
-            p_val = float(np.max(dist[comp_mask]))
-            if p_val >= max(8.0, 0.30 * max_d):
-                ys, xs = np.nonzero(comp_mask & (dist >= p_val - 1e-3))
-                valid_peaks.append((p_val, float(np.mean(xs)), float(np.mean(ys))))
-
-        if len(valid_peaks) >= 2:
-            valid_peaks.sort(key=lambda t: t[0], reverse=True)
-            p1_val, x1, y1 = valid_peaks[0]
-            p2_val, x2, y2 = valid_peaks[1]
-            n_steps = max(20, int(np.hypot(x2 - x1, y2 - y1)))
-            xs_line = np.clip(np.round(np.linspace(x1, x2, n_steps)).astype(int), 0, w - 1)
-            ys_line = np.clip(np.round(np.linspace(y1, y2, n_steps)).astype(int), 0, h - 1)
-            neck_val = float(np.min(dist[ys_line, xs_line]))
-            if neck_val <= 0.78 * min(p1_val, p2_val):
-                return True
+        if (_convexity(first) * n1 + _convexity(second) * n2) / body_px - whole >= config.MERGED_LEAF_MIN_GAIN:
+            return True
     return False
 
 
@@ -102,8 +111,8 @@ def measure_leaves(
     Rules enforced:
     - Area always comes from exact pixel counts converted with `px_per_cm^2`.
     - Each pixel is counted at most once (no double counting).
-    - Touching/overlapping leaves are detected via multi-core distance-transform neck pinch
-      so single spiky, star-shaped, or lobed leaves are never falsely flagged by low solidity alone.
+    - Touching or overlapping leaves are flagged when cutting the object at its neck gives simpler shapes.
+      Single spiky or lobed leaves are not flagged. Leaflets on thin stalks are.
     """
     if px_per_cm <= 0:
         raise ValueError(f"px_per_cm must be positive, got {px_per_cm}.")
@@ -145,7 +154,7 @@ def measure_leaves(
         length_px = max(dim1_px, dim2_px)
         width_px = min(dim1_px, dim2_px)
 
-        pinch = _has_narrow_neck_pinch(roi_mask, solidity)
+        pinch = _is_several_leaves(roi_mask, px_per_cm)
 
         raw_objects.append({
             "label_idx": label_idx,

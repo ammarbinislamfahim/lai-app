@@ -1,5 +1,5 @@
 """Phase 2, Phase 3, Item 2, and Item 4 tests:
-- Method A calibration accuracy (<= 0.5%) across all synthetic images.
+- Method A calibration accuracy (<= 0.5%) on every real-leaf test photo.
 - Item 2: Rotated square pixel-area calibration accuracy (<= 0.5%) at 0°, 10°, 17°, 30°, 45° across 100, 60, and 40 px/cm,
   plus scale disagreement warning (> 1% difference between area-based and edge-based scale -> MEDIUM confidence).
 - Item 4: Mild/moderate perspective tilt (2% < side diff <= 15%) triggers perspective warp correction with MEDIUM confidence,
@@ -20,26 +20,25 @@ from app.pipeline.calibration import detect_calibration
 from app.pipeline.loader import load_image
 from app.pipeline.measurement import measure_leaves
 from app.pipeline.segmentation import segment_leaves
-from tests.make_synthetic import (
+from tests.leaf_scenes import (
     BLUE_SQUARE_BGR,
-    BRIGHT_GREEN_LEAF_BGR,
     PAPER_WHITE_BGR,
-    draw_aa_ellipse,
     draw_aa_rotated_square,
-    generate_all_synthetic_images,
+    generate_leaf_images,
+    place_leaf,
 )
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_images"
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_synthetic_images() -> None:
+def ensure_leaf_images() -> None:
     if not (SAMPLE_DIR / "01_clean_standard.json").exists():
-        generate_all_synthetic_images(SAMPLE_DIR, include_large_suite_on_disk=True)
+        generate_leaf_images(SAMPLE_DIR)
 
 
-def test_method_a_calibration_accuracy_all_synthetic() -> None:
-    """Recovered px/cm on all original synthetic images must be within 0.5% of true value (100.0 px/cm)."""
+def test_method_a_calibration_accuracy_all_leaf_photos() -> None:
+    """Recovered px/cm on photos 01 to 09 must be within 0.5% of true value (100.0 px/cm)."""
     json_files = sorted(SAMPLE_DIR.glob("0*.json"))
     assert len(json_files) >= 9
 
@@ -116,11 +115,9 @@ def test_item4_perspective_tilt_correction_and_extreme_tilt_rejection() -> None:
     canvas = np.full((h, w, 3), PAPER_WHITE_BGR, dtype=np.uint8)
     # 2x2 cm square at (200..400, 200..400) -> 100 px/cm
     canvas[200:400, 200:400] = BLUE_SQUARE_BGR
-    # Leaf 1 near the calibration square: 6x4 cm ellipse centered at (750, 400)
-    true_leaf_cm2 = float(math.pi * 3.0 * 2.0)
-    draw_aa_ellipse(canvas, (750.0, 400.0), 300.0, 200.0, 0.0, BRIGHT_GREEN_LEAF_BGR)
-    # Leaf 2 far from the calibration square: 6x4 cm ellipse centered at (1850, 1150)
-    draw_aa_ellipse(canvas, (1850.0, 1150.0), 300.0, 200.0, 0.0, BRIGHT_GREEN_LEAF_BGR)
+    # The same real oak leaf twice: once near the calibration square, once far from it
+    _, true_leaf_cm2 = place_leaf(canvas, "oak", (960.0, 420.0), 100.0, 90.0)
+    place_leaf(canvas, "oak", (1800.0, 1150.0), 100.0, 90.0)
 
     # Apply ~8 degree perspective tilt homography (~3.8% side difference on calibration square)
     src_sheet = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)

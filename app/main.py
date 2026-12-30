@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from datetime import datetime, timezone
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -39,7 +40,27 @@ app = FastAPI(
     description="Fully automatic leaf area (cm²) and Leaf Area Index (LAI) scientific web application.",
 )
 
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class _RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser must re-check, so an updated app never runs with cached old files."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def _stamp_asset(match: re.Match[str]) -> str:
+    """Append a content fingerprint to a stylesheet or script URL (`style.css?v=1a2b3c4d5e`)."""
+    path = STATIC_DIR / match.group(1)
+    if not path.is_file():
+        return match.group(0)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+    return f"/static/{match.group(1)}?v={digest}"
+
+
+app.mount("/static", _RevalidatedStaticFiles(directory=str(STATIC_DIR)), name="static")
 
 _SESSIONS: dict[str, dict[str, Any]] = {}
 
@@ -149,6 +170,10 @@ class LeafMeasurementOut(BaseModel):
     centroid_px: list[float]
     solidity: float
     is_possible_touching: bool
+    outline_px: list[list[float]] = Field(
+        default_factory=list,
+        description="Closed rings as flat [x0, y0, x1, y1, ...] lists in measured-image pixels: outer edges and interior holes.",
+    )
 
 
 class ImageAnalysisOut(BaseModel):
@@ -167,8 +192,8 @@ class ImageAnalysisOut(BaseModel):
     calibration_method: str
     perspective_corrected: bool = False
     extra_squares_excluded: int = 0
-    otsu_threshold: Optional[float] = None
-    otsu_threshold_display: Optional[float] = None
+    color_threshold: Optional[float] = None
+    color_threshold_display: Optional[float] = None
     edge_threshold: Optional[float] = None
     edge_threshold_display: Optional[float] = None
     leaf_count: int = 0
@@ -185,8 +210,12 @@ class ImageAnalysisOut(BaseModel):
     confidence: str
     warnings: list[str] = Field(default_factory=list)
     leaves: list[LeafMeasurementOut] = Field(default_factory=list)
+    measured_width_px: Optional[int] = None
+    measured_height_px: Optional[int] = None
+    calibration_corners_px: Optional[list[list[float]]] = None
     original_preview_b64: Optional[str] = None
     overlay_image_b64: Optional[str] = None
+    rectified_preview_b64: Optional[str] = None
 
 
 class BatchSummaryOut(BaseModel):
@@ -235,6 +264,26 @@ def _encode_bgr_to_b64_jpeg(image_bgr: np.ndarray, max_dim: int = config.DISPLAY
     if not ok:
         return ""
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def _leaf_outlines_px(measurement: MeasurementResult) -> dict[int, list[list[float]]]:
+    """Trace each measured leaf (outer edge and interior holes) for on-screen display ONLY.
+
+    Points are pixel centres in the measured image. Rings are simplified by less than one pixel;
+    areas and lengths always come from the full-resolution mask, never from these outlines.
+    """
+    outlines: dict[int, list[list[float]]] = {}
+    for leaf in measurement.leaves:
+        x, y, w, h = leaf.bbox
+        roi = (measurement.labeled_mask[y : y + h, x : x + w] == leaf.leaf_id).astype(np.uint8)
+        contours, _ = cv2.findContours(roi, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE, offset=(x, y))
+        rings: list[list[float]] = []
+        for contour in contours:
+            ring = cv2.approxPolyDP(contour, 0.75, True)
+            if len(ring) >= 3:
+                rings.append([float(v) for v in ring.reshape(-1)])
+        outlines[leaf.leaf_id] = rings
+    return outlines
 
 
 def _render_verification_overlay(
@@ -318,7 +367,8 @@ async def serve_index() -> HTMLResponse:
         raise HTTPException(status_code=404, detail="Frontend index.html not found.")
     html_content = index_path.read_text(encoding="utf-8")
     html_content = re.sub(r"v\d+\.\d+\.\d+", f"v{config.SOFTWARE_VERSION}", html_content)
-    return HTMLResponse(content=html_content)
+    html_content = re.sub(r"/static/([\w.-]+\.(?:css|js))(?=\")", _stamp_asset, html_content)
+    return HTMLResponse(content=html_content, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/health")
@@ -529,8 +579,8 @@ async def analyze_images(
                         calibration_method="none",
                         perspective_corrected=False,
                         extra_squares_excluded=0,
-                        otsu_threshold=None,
-                        otsu_threshold_display=None,
+                        color_threshold=None,
+                        color_threshold_display=None,
                         edge_threshold=None,
                         edge_threshold_display=None,
                         confidence="LOW",
@@ -551,6 +601,7 @@ async def analyze_images(
             meas = measure_leaves(seg.leaf_mask, cal.px_per_cm)
             qual = evaluate_quality(active_w, active_h, cal, seg, meas)
             overlay_b64 = _render_verification_overlay(active_bgr, cal, seg.leaf_mask, meas)
+            outlines = _leaf_outlines_px(meas)
 
             for w in qual.warnings:
                 all_warnings.append(f"[{fname}] {w}")
@@ -570,6 +621,7 @@ async def analyze_images(
                     centroid_px=[round(l.centroid_px[0], 1), round(l.centroid_px[1], 1)],
                     solidity=round(l.solidity, 4),
                     is_possible_touching=l.is_possible_touching,
+                    outline_px=outlines.get(l.leaf_id, []),
                 )
                 for l in meas.leaves
             ]
@@ -595,8 +647,8 @@ async def analyze_images(
                     calibration_method=cal.method_used,
                     perspective_corrected=cal.perspective_corrected,
                     extra_squares_excluded=total_extra_sq,
-                    otsu_threshold=seg.otsu_threshold,
-                    otsu_threshold_display=round(seg.otsu_threshold, 2),
+                    color_threshold=seg.color_threshold,
+                    color_threshold_display=round(seg.color_threshold, 2),
                     edge_threshold=seg.edge_threshold,
                     edge_threshold_display=round(seg.edge_threshold, 2),
                     leaf_count=meas.leaf_count,
@@ -613,8 +665,18 @@ async def analyze_images(
                     confidence=qual.confidence,
                     warnings=qual.warnings,
                     leaves=leaves_out,
+                    measured_width_px=active_w,
+                    measured_height_px=active_h,
+                    calibration_corners_px=(
+                        [[round(float(px), 2), round(float(py), 2)] for px, py in cal.detected_corners]
+                        if cal.detected_corners is not None
+                        else None
+                    ),
                     original_preview_b64=orig_b64,
                     overlay_image_b64=overlay_b64,
+                    rectified_preview_b64=(
+                        _encode_bgr_to_b64_jpeg(active_bgr) if cal.perspective_corrected else None
+                    ),
                 )
             )
 
@@ -682,6 +744,9 @@ async def analyze_images(
         for img_d in session_dict["images"]:
             img_d.pop("original_preview_b64", None)
             img_d.pop("overlay_image_b64", None)
+            img_d.pop("rectified_preview_b64", None)
+            for leaf_d in img_d["leaves"]:
+                leaf_d.pop("outline_px", None)
         _SESSIONS[session_id] = session_dict
 
         return response_obj

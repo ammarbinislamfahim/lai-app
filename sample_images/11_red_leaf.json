@@ -1,0 +1,14 @@
+{
+  "image_filename": "11_red_leaf.png",
+  "description": "Blue square and a red leaf, which must be measured and not taken for a square",
+  "width_px": 3000,
+  "height_px": 2000,
+  "true_px_per_cm": 100.0,
+  "calib_side_cm": 2.0,
+  "calib_color": "blue",
+  "true_leaf_count": 1,
+  "true_area_cm2": 15.846432730090472,
+  "per_leaf_areas_cm2": [
+    15.846432730090472
+  ]
+}

@@ -35,7 +35,7 @@ It is built to replace the manual ImageJ routine (*Set Scale → Color Threshold
 - **Audit-friendly results.** Export CSV or Excel with one row per leaf and a `TOTAL` row. Every row records the scale, calibration method, thresholds, confidence, warnings, software version and a UTC timestamp.
 - **Quality warnings.** The app flags low resolution, weak contrast, leaves that may be touching, leaves cut off by the image border, and disagreement between two independent scale estimates.
 - **Fallbacks when there is no square.** It can use the image's DPI metadata (flatbed scans) or a scale you enter by hand.
-- **Tested.** The test suite checks results against synthetic images with exactly known areas, and CI also verifies the packaged executables on Windows, Linux and macOS.
+- **Tested.** The test suite checks results on photos of real leaves with reference areas, and CI also verifies the packaged executables on Windows, Linux and macOS.
 
 ---
 
@@ -43,7 +43,7 @@ It is built to replace the manual ImageJ routine (*Set Scale → Color Threshold
 
 1. **Download** the installer for your system from the [**Releases page**](https://github.com/ammarbinislamfahim/lai-app/releases/latest) (see the table below).
 2. **Install and open it** (step-by-step instructions for [Windows](#windows), [Linux](#linux) and [macOS](#macos) are below). The app opens in its own window.
-3. **Try it immediately:** click **Try a sample photo** under the upload area, then press **Analyze**.
+3. **Try it immediately:** click **Measure this example**, or pick one from the **Try a sample photo** list. It is measured straight away.
 4. **Measure your own leaves:** follow [Your first measurement](#your-first-measurement).
 
 ---
@@ -133,15 +133,15 @@ shasum -a 256 LeafAreaAnalyzer-vX.Y.Z-macos.zip
 
 ## Your first measurement
 
-**1. Print the calibration sheet.** In the app's top bar, open **Calibration sheets** and click **Download** next to the **Blue 2.00 cm sheet**. If your leaves are blue or dark purple, use the **Red 2.00 cm sheet** instead. Print it at **100% / Actual size**. Do *not* choose "Fit to page".
+**1. Print the calibration sheet.** In the app's top bar, click **Calibration sheets**, then **Download** next to the **Blue 2.00 cm sheet**. If your leaves are blue or dark purple, use the **Red 2.00 cm sheet** instead. Print it at **100% / Actual size**. Do *not* choose "Fit to page".
 
-**2. Check the print with a ruler.** The solid square must measure **2.00 × 2.00 cm** and the scale bar **10.0 cm**. If your printer shrank it slightly (say the square is 1.96 cm), enter `1.96` in the **Side length (cm)** field under **Calibration square** in the app.
+**2. Check the print with a ruler.** The solid square must measure **2.00 × 2.00 cm** and the scale bar **10.0 cm**. If your printer shrank it slightly (say the square is 1.96 cm), enter `1.96` in the **cm side** field under **Calibration square** in the app.
 
 **3. Photograph or scan the leaves.** Lay the detached leaves flat on the white sheet and take the photo straight from above in even light. A flatbed scanner at 300 DPI gives the best precision.
 
-**4. Analyze.** Drop one or more photos onto the upload area (or click **browse files**). Under **Calibration square**, check the side length and colour. Optionally choose a **Calculation mode** for LAI (see below), then click **Analyze**.
+**4. Analyze.** Drop one or more photos onto the window (or click **Choose photos**). Under **Calibration square**, check the side length and colour. Optionally choose how to calculate the **Leaf Area Index** (see below), then click **Analyze photo**.
 
-**5. Export.** Review the outlines on your photo, then click **Download CSV** or **Download Excel**.
+**5. Export.** Check the outlines on your photo: scroll to zoom, drag to move, and click a leaf for its length, width and other values. Then click **Download Excel** or **Download CSV**.
 
 ### Photo checklist
 
@@ -200,36 +200,44 @@ The log file is `logs/app.log` in that folder. You can also open it from the **A
 
 ## Accuracy
 
-The table below comes from the test suite, which analyses synthetic images with **exactly known** areas.
+The table below comes from the test photos: real leaves, scanned at 800 or 1200 dpi, laid on white paper at a known scale. The reference area of each leaf was taken on the full-resolution scan with a separate method.
 
 <details>
-<summary><b>Show the synthetic ground-truth results</b></summary>
+<summary><b>Show the results on real leaves</b></summary>
 
 <br>
 
-| Scene | True scale (px/cm) | Measured scale (area) | Measured scale (edge) | True area (cm²) | Measured area (cm²) | Error | Leaves (true / found) | Extra squares excluded |
+| Scene | True scale (px/cm) | Measured scale (area) | Measured scale (edge) | Reference area (cm²) | Measured area (cm²) | Error | Leaves (true / found) | Extra squares excluded |
 | :-- | --: | --: | --: | --: | --: | --: | :--: | :--: |
-| `01_clean_standard` | 100.000 | 100.000 | 100.000 | 48.0464 | 48.0464 | +0.000% | 4 / 4 | 0 |
-| `02_leaf_with_hole` | 100.000 | 100.000 | 100.000 | 21.2305 | 21.2305 | +0.000% | 1 / 1 | 0 |
-| `03_mild_gaussian_noise` | 100.000 | 100.000 | 100.000 | 48.0464 | 48.0460 | -0.001% | 4 / 4 | 0 |
-| `04_soft_gray_shadow` | 100.000 | 100.000 | 100.000 | 24.4648 | 24.4653 | +0.002% | 2 / 2 | 0 |
-| `05_brightness_gradient` | 100.000 | 100.000 | 100.000 | 48.0464 | 48.0465 | +0.000% | 4 / 4 | 0 |
-| `06_rotated_image` | 100.000 | 100.002 | 100.008 | 48.0483 | 48.0479 | -0.001% | 4 / 4 | 0 |
-| `07_dust_specks` | 100.000 | 100.000 | 100.000 | 48.0464 | 48.0464 | +0.000% | 4 / 4 | 0 |
-| `08_yellow_brown_leaves` | 100.000 | 100.000 | 100.000 | 34.6931 | 34.6631 | -0.086% | 3 / 3 | 0 |
-| `09_border_and_red_calib` | 100.000 | 100.000 | 100.000 | 14.3931 | 14.4181 | +0.174% | 1 / 1 | 0 |
-| `10_extra_calib_square` | 100.000 | 100.000 | 100.000 | 100.0000 | 100.0000 | +0.000% | 1 / 1 | 1 |
-| `11_red_elliptical_leaf` | 100.000 | 100.000 | 100.000 | 3.5657 | 3.5692 | +0.098% | 1 / 1 | 0 |
-| `Sheet_59_1_px_per_cm` | 59.100 | 59.100 | 59.051 | 100.0000 | 100.0025 | +0.003% | 1 / 1 | 1 |
-| `large_A` (8 × 5 cm ellipse) | 100.000 | 100.000 | 100.002 | 31.4159 | 31.4258 | +0.031% | 1 / 1 | 0 |
-| `large_B` (3, 5, 7 cm leaves) | 100.000 | 100.000 | 100.002 | 66.2007 | 66.2196 | +0.029% | 3 / 3 | 0 |
-| `large_C` (12 cm wide leaf) | 100.000 | 100.000 | 100.002 | 115.6540 | 115.6873 | +0.029% | 1 / 1 | 0 |
-| `large_D` (`large_B` + shadow and gradient) | 100.000 | 100.000 | 100.002 | 66.2007 | 66.2351 | +0.052% | 3 / 3 | 0 |
+| `01_clean_standard` | 100.000 | 100.000 | 100.000 | 89.09 | 88.99 | -0.11% | 4 / 4 | 0 |
+| `02_leaf_with_hole` | 100.000 | 100.000 | 100.000 | 76.91 | 76.77 | -0.17% | 1 / 1 | 0 |
+| `03_mild_gaussian_noise` | 100.000 | 100.000 | 100.000 | 89.09 | 88.99 | -0.12% | 4 / 4 | 0 |
+| `04_soft_gray_shadow` | 100.000 | 100.000 | 100.000 | 89.09 | 88.90 | -0.21% | 4 / 4 | 0 |
+| `05_brightness_gradient` | 100.000 | 100.000 | 100.000 | 89.09 | 88.98 | -0.12% | 4 / 4 | 0 |
+| `06_rotated_image` | 100.000 | 100.000 | 99.922 | 89.09 | 88.99 | -0.11% | 4 / 4 | 0 |
+| `07_dust_specks` | 100.000 | 100.000 | 100.000 | 89.09 | 88.99 | -0.11% | 4 / 4 | 0 |
+| `08_yellow_brown_leaves` | 100.000 | 100.000 | 100.000 | 68.70 | 68.62 | -0.12% | 3 / 3 | 0 |
+| `09_border_and_red_calib` | 100.000 | 100.000 | 100.000 | 21.32 | 21.29 | -0.10% | 1 / 1 | 0 |
+| `10_extra_calib_square` | 100.000 | 100.000 | 100.000 | 98.50 | 98.45 | -0.06% | 1 / 1 | 1 |
+| `11_red_leaf` | 100.000 | 100.000 | 100.000 | 15.85 | 15.84 | -0.07% | 1 / 1 | 0 |
+| `12_sheet_59_1_px_per_cm` | 59.100 | 59.100 | 59.051 | 98.50 | 98.43 | -0.07% | 1 / 1 | 1 |
+| `large_A` (one large leaf) | 100.000 | 100.000 | 100.000 | 98.50 | 98.45 | -0.06% | 1 / 1 | 0 |
+| `large_B` (three leaves, 5 to 11 cm wide) | 100.000 | 100.000 | 100.000 | 137.86 | 137.77 | -0.07% | 3 / 3 | 0 |
+| `large_C` (one very large, spiky leaf with holes) | 100.000 | 100.000 | 100.000 | 99.51 | 99.35 | -0.16% | 1 / 1 | 0 |
+| `large_D` (case B with a cast shadow and uneven light) | 100.000 | 100.000 | 100.000 | 137.86 | 137.70 | -0.12% | 3 / 3 | 0 |
 
 </details>
 
+What to expect on real leaves:
+
+- **Area is within 0.5%** of the reference at 50 px/cm or more, and within 1% below that.
+- **Shiny leaves keep their shine.** Pale reflections count as leaf. Reflections as white as the paper are filled in when they fade out softly inside the leaf, and the app asks you to check them. A white reflection that reaches the leaf edge cannot be told from paper.
+- **Shadows stay out**, also bluish or warm ones.
+- **Lace-like (skeleton) leaves** are measured by their outline, with a warning. The gaps between the veins count as leaf.
+- **Leaflets or leaves on one stalk** are counted as one object with a "touching leaves" warning. The total area is not affected.
+
 > [!IMPORTANT]
-> These numbers measure the algorithm on synthetic images. They do **not** show how it performs on real photographs (uneven light, curled or overlapping leaves, lens distortion). Before relying on results for publication, compare the app against your existing ImageJ workflow on real leaf scans, using [`validation/validation_guide.md`](validation/validation_guide.md) and `validation/compare.py`. Always read the quality warnings the app gives for each image.
+> These leaves were scanned flat and placed digitally on clean paper. The numbers do **not** cover curled or overlapping leaves, lens distortion or poor light. Before relying on results for publication, compare the app against your existing ImageJ workflow on your own leaf scans, using [`validation/validation_guide.md`](validation/validation_guide.md) and `validation/compare.py`. Always read the quality warnings the app gives for each image.
 
 ---
 
@@ -241,7 +249,7 @@ The table below comes from the test suite, which analyses synthetic images with 
 | macOS says the developer cannot be verified | Run `xattr -dr com.apple.quarantine LeafAreaAnalyzer`, then start the app again. |
 | "Calibration square not found" | Make sure the whole square is in the photo and not touching a leaf or the edge. Check that the **colour** setting matches your sheet (blue or red). Otherwise use the manual scale option the app offers. |
 | Image rejected | Images must be `.jpg`, `.png` or `.tif`, at least 800 × 800 px, and under the upload limit (60 MB by default). |
-| Areas look slightly off | Measure the printed square with a ruler and enter its real size in **Side length (cm)**. |
+| Areas look slightly off | Measure the printed square with a ruler and enter its real size under **Calibration square**. |
 | Two leaves are measured as one | Separate them so they do not touch. The app marks possible merges in `Possible_Touching_Leaves`. |
 | Nothing opens on Linux | Start it from a terminal (`~/.local/opt/LeafAreaAnalyzer/LeafAreaAnalyzer`) to see messages. If a library is reported missing, run `sudo apt install libgl1 libglib2.0-0`. You need a desktop session, not a plain SSH shell. |
 | Something else | Open the log file (see [Privacy and security](#privacy-and-security)) and [open an issue](https://github.com/ammarbinislamfahim/lai-app/issues) with the log attached. |
@@ -332,7 +340,7 @@ app/                FastAPI backend and the browser user interface
 launcher.py         desktop launcher (starts the server, opens the window, auto-quits)
 tests/              accuracy, API, launcher and packaged-executable tests
 validation/         tools for comparing results with ImageJ
-sample_images/      synthetic test images with known ground truth
+sample_images/      test photos of real leaves with reference areas
 leafarea.spec       PyInstaller build definition
 installer.iss       Windows installer (Inno Setup)
 .github/workflows/  CI: builds and releases Windows, Linux and macOS packages
@@ -342,6 +350,6 @@ installer.iss       Windows installer (Inno Setup)
 
 ## License and citation
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). The leaf scans behind the built-in samples and the test photos are by other authors under Creative Commons licences (see [`app/static/samples/CREDITS.md`](app/static/samples/CREDITS.md) and [`tests/leaves/CREDITS.md`](tests/leaves/CREDITS.md)), and the Bricolage Grotesque and Onest fonts are under the [SIL Open Font License](app/static/fonts/OFL-LICENSE).
 
 If you use this software in your research, please cite it. GitHub's **Cite this repository** button (right-hand sidebar) uses the metadata in [`CITATION.cff`](CITATION.cff).

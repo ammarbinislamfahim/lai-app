@@ -11,7 +11,7 @@ Works on both Windows (`dist/LeafAreaAnalyzer/LeafAreaAnalyzer.exe`) and Linux/m
    and all Python extension modules load strictly from `<bundle>/_internal` and never from
    `/usr/lib/python*`, `/lib/*/libpython*`, or `/opt/*`.
 5. Uploading `sample_images/01_clean_standard.png` and the printed-sheet test image
-   (`59.1 px/cm` sheet with blue 2 cm square, extra red 2 cm square, and 10x10 cm green square)
+   (`59.1 px/cm` sheet with blue 2 cm square, extra red 2 cm square, and one large real leaf)
    through `/api/analyze` produces total area, scale, and per-leaf areas matching direct
    Python pipeline execution to within <= 0.0001 cm^2 (and prints a comparison table).
 6. The server binds strictly to `127.0.0.1` (never `0.0.0.0`) and is not reachable from
@@ -36,7 +36,6 @@ import urllib.error
 import urllib.request
 
 import cv2
-import numpy as np
 import pytest
 
 from app import config
@@ -44,13 +43,7 @@ from app.pipeline.calibration import detect_calibration
 from app.pipeline.loader import load_image_from_bytes
 from app.pipeline.measurement import measure_leaves
 from app.pipeline.segmentation import segment_leaves
-from tests.make_synthetic import (
-    BLUE_SQUARE_BGR,
-    GREEN_LEAF_BGR,
-    PAPER_WHITE_BGR,
-    RED_SQUARE_BGR,
-    draw_aa_rotated_square,
-)
+from tests.leaf_scenes import render_sheet_59
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_DIR = PROJECT_ROOT / "sample_images"
@@ -122,12 +115,7 @@ def _multipart_post(url: str, file_bytes: bytes, filename: str, fields: dict[str
 
 def _build_printed_sheet_png_bytes() -> bytes:
     """Create the Issue E 59.1 px/cm printed-sheet test image in memory as lossless PNG bytes."""
-    true_scale = 59.1
-    w, h = 1600, 1200
-    canvas = np.full((h, w, 3), PAPER_WHITE_BGR, dtype=np.uint8)
-    draw_aa_rotated_square(canvas, (180.0, 180.0), 2.0 * true_scale, 2.5, BLUE_SQUARE_BGR, ss=8)
-    draw_aa_rotated_square(canvas, (450.0, 180.0), 2.0 * true_scale, 2.5, RED_SQUARE_BGR, ss=8)
-    draw_aa_rotated_square(canvas, (850.0, 620.0), 10.0 * true_scale, 2.5, GREEN_LEAF_BGR, ss=8)
+    canvas, _ = render_sheet_59()
     ok, enc = cv2.imencode(".png", canvas)
     assert ok
     return enc.tobytes()

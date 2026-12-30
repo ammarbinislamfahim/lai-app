@@ -1,9 +1,14 @@
-"""Automatic leaf segmentation (Phase 4, Item 1.2, Item 3, Item 6, Issue B, Phase 9 Memory Optimization):
-- Masked normalized-convolution illumination correction (never uses leaf pixels; float32 channel-wise lighting field).
-- CIELAB + Excess Green foreground-ness score (detects green, yellow, brown, red, and blue leaves).
-- Automatic Otsu threshold + 3 px boundary midpoint refinement (`edge_threshold`).
-- Shadow rejection and `cv2.connectedComponentsWithStats` speckle/pinhole cleanup (zero deprecation warnings).
-- Geometry-only safeguard excluding any extra calibration-sized squares while preserving non-square colored leaves.
+"""Automatic leaf segmentation.
+
+A pixel is leaf when it differs from this photo's own paper in a way a shadow cannot explain:
+- Masked normalized-convolution illumination correction evens out the lighting without using leaf pixels.
+- Colour distance from paper of the same brightness finds green, yellow, red and brown tissue, pale or shiny parts too.
+  A shadow dims red, green and blue by similar amounts, so it needs far more colour to count as leaf.
+- Each edge pixel is compared with the midpoint between the tissue and the paper (or shadow) right beside it, so pale
+  margins and thin stalks keep their full width.
+- An enclosed patch is a hole only if it shows paper and has a sharp rim. A blown-out reflection fades in, and is leaf.
+- A lace-like leaf (a net of fine veins with hundreds of tiny gaps) is measured by its outline.
+- Extra calibration-sized squares, specks and leaves cut off by the image edge are left out.
 """
 
 from dataclasses import dataclass, field
@@ -21,11 +26,13 @@ class SegmentationResult:
     """Result of automatic leaf segmentation."""
 
     leaf_mask: np.ndarray            # Binary uint8 mask (1 = leaf, 0 = background)
-    otsu_threshold: float            # Traceable initial Otsu threshold on [0, 255] foreground score scale
-    edge_threshold: float            # Refined boundary threshold (midpoint of interior & exterior means)
+    color_threshold: float           # Smallest CIELAB colour distance from paper that counts as leaf in this photo
+    edge_threshold: float            # Median RGB distance from paper at which leaf edges were placed
     border_objects_removed: int      # Count of objects removed because they touched the image border
-    contrast_score: float            # Mean foreground-background separation score for quality check
+    contrast_score: float            # Mean RGB distance of leaf from paper, minus that of the background
     extra_squares_removed: int = 0   # Count of extra calibration-sized squares excluded in segmentation
+    glare_patches_filled: int = 0    # Blown-out reflections inside leaves that were counted as leaf
+    lace_leaves: int = 0             # Lace-like leaves measured by their outline
     warnings: list[str] = field(default_factory=list)
 
 
@@ -137,7 +144,10 @@ def _normalize_illumination(
     dist = np.linalg.norm(small_bgr - med_color[None, None, :], axis=2)
     otsu_s = float(threshold_otsu(dist[non_calib])) if np.any(non_calib) else 20.0
     otsu_s = max(otsu_s, 14.0)
-    rough_fg = (dist > otsu_s) | small_calib
+    # Pale tissue can be nearly as bright as paper, but it is off the paper's own colour axis
+    axis = med_color / max(float(np.linalg.norm(med_color)), 1.0)
+    off_axis = np.linalg.norm(small_bgr - (small_bgr @ axis)[:, :, None] * axis, axis=2)
+    rough_fg = (dist > otsu_s) | (off_axis > config.SEG_ILLUM_OFF_AXIS) | small_calib
 
     if px_per_cm is not None and px_per_cm > 0:
         dilate_r = max(2, int(round(config.SEG_ILLUM_DILATE_CM * px_per_cm * scale)))
@@ -198,6 +208,199 @@ def _normalize_illumination(
     return out_bgr
 
 
+def _disk(radius: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+
+
+def _leaf_evidence(
+    norm_bgr: np.ndarray, calib_bool: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+    """Compare every pixel with the photo's own paper.
+
+    Returns colour distance from paper of the same brightness, darkness (L* below paper), RGB distance from paper,
+    how much colour is needed per unit of darkness (high where the pixel looks like a shadow), and the colour threshold.
+    """
+    img = norm_bgr.astype(np.float32)
+    soft = cv2.GaussianBlur(img, (0, 0), 1.0)
+    lab = cv2.cvtColor(soft / 255.0, cv2.COLOR_BGR2LAB)
+
+    # Paper colour from the brightest fifth of the sheet (every 4th pixel is plenty)
+    s4 = (slice(None, None, 4), slice(None, None, 4))
+    free = ~calib_bool[s4]
+    if not np.any(free):
+        free = np.ones_like(free)
+    bright = free & (lab[s4][..., 0] >= np.percentile(lab[s4][..., 0][free], config.SEG_PAPER_PERCENTILE))
+    paper_lab = np.median(lab[s4][bright], axis=0)
+    paper_bgr = np.maximum(np.median(img[s4][bright], axis=0), 1.0)
+
+    rgb_dist = np.zeros(img.shape[:2], dtype=np.float32)
+    for c in range(3):
+        rgb_dist += np.square(img[..., c] - np.float32(paper_bgr[c]))
+    np.sqrt(rgb_dist, out=rgb_dist)
+    del img
+
+    rel = lab[..., 0] / np.float32(max(float(paper_lab[0]), 1.0))
+    color = np.hypot(lab[..., 1] - np.float32(paper_lab[1]) * rel, lab[..., 2] - np.float32(paper_lab[2]) * rel)
+    dark = np.maximum(np.float32(paper_lab[0]) - lab[..., 0], 0.0)
+    del lab, rel
+
+    quiet = free & (color[s4] < 8.0) & (dark[s4] < 8.0)
+    noise = config.SEG_NOISE_P50_TO_P95 * float(np.median(color[s4][quiet])) if np.any(quiet) else 0.0
+    color_threshold = max(config.SEG_MIN_COLOR_DIST, config.SEG_NOISE_FACTOR * noise)
+
+    # Share of blue, green and red light missing at each pixel
+    lost = [np.clip(1.0 - soft[..., c] / np.float32(paper_bgr[c]), 0.0, 1.0) for c in range(3)]
+    del soft
+    most = np.maximum(np.maximum(lost[0], lost[1]), lost[2])
+    least = np.minimum(np.minimum(lost[0], lost[1]), lost[2])
+    greenish = (lost[1] < lost[0] - 0.015) & (lost[1] < lost[2] - 0.015) & (least < 0.75 * most)
+    even = (least > config.SHADOW_MIN_EVENNESS * most) & ~greenish
+    bluish = (lost[0] <= lost[1]) & (lost[0] <= lost[2])   # no leaf reflects blue best; a shadow under blue sky does
+    del lost, most, least, greenish
+    slope = np.where(
+        bluish, config.COLOR_PER_DARK_BLUISH, np.where(even, config.COLOR_PER_DARK_EVEN, config.COLOR_PER_DARK_LEAF)
+    ).astype(np.float32)
+    return color, dark, rgb_dist, slope, color_threshold
+
+
+def _refine_edges(
+    mask: np.ndarray, rgb_dist: np.ndarray, allowed: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """Move each edge to the midpoint between the tissue and the background within 3 px of it."""
+    disk = _disk(config.EDGE_REFINE_RADIUS_PX)
+    background = cv2.erode(rgb_dist, disk)
+    midpoint = background
+    for _ in range(config.EDGE_REFINE_MAX_PASSES):
+        mask_u8 = mask.astype(np.uint8)
+        inner = cv2.erode(mask_u8, disk) > 0
+        band = (cv2.dilate(mask_u8, _disk(1)) > 0) & ~inner
+        midpoint = cv2.dilate(np.where(mask, rgb_dist, np.float32(0.0)), disk)
+        midpoint += background
+        midpoint *= 0.5
+        refined = inner | (band & allowed & (rgb_dist > midpoint))
+        changed = np.count_nonzero(refined ^ mask)
+        mask = refined
+        if changed < 1e-4 * max(1, np.count_nonzero(mask)):
+            break
+    level = float(np.median(midpoint[band])) if np.any(band) else 0.0
+    return mask, level
+
+
+def _enclosed_regions(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Label the gaps in the mask. Returns labels, stats, and which labels do not reach the image border."""
+    h, w = mask.shape
+    num, labels, stats, _ = cv2.connectedComponentsWithStats((~mask).astype(np.uint8), connectivity=4)
+    x, y = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
+    inside = (x > 0) & (y > 0) & (x + stats[:, cv2.CC_STAT_WIDTH] < w) & (y + stats[:, cv2.CC_STAT_HEIGHT] < h)
+    inside[0] = False
+    return labels, stats, inside
+
+
+def _fill_dull_patches(mask: np.ndarray, looks_like_paper: np.ndarray) -> np.ndarray:
+    """Fill enclosed patches that show almost no paper: that is dull tissue, not a hole."""
+    labels, stats, inside = _enclosed_regions(mask)
+    paper_px = np.bincount(labels[looks_like_paper], minlength=len(stats))
+    return mask | (inside & (paper_px < config.HOLE_MIN_PAPER_FRACTION * stats[:, cv2.CC_STAT_AREA]))[labels]
+
+
+def _fill_glare(mask: np.ndarray, rgb_dist: np.ndarray, px_per_cm: float) -> int:
+    """Fill blown-out reflections in place. They fade in gradually, while a real hole has a sharp rim."""
+    labels, stats, inside = _enclosed_regions(mask)
+    px2 = px_per_cm**2
+    areas = stats[:, cv2.CC_STAT_AREA]
+    near_px = max(3, int(round(config.GLARE_RIM_NEAR_CM * px_per_cm)))
+    far_px = max(6, int(round(config.GLARE_RIM_FAR_CM * px_per_cm)))
+    pad = far_px + 3
+    filled = 0
+    size_ok = (areas >= config.MAX_NOISE_HOLE_AREA_CM2 * px2) & (areas <= config.GLARE_MAX_AREA_CM2 * px2)
+    for lbl in np.nonzero(inside & size_ok)[0]:
+        x, y, w, h = (int(v) for v in stats[lbl, :4])
+        roi = (slice(max(0, y - pad), y + h + pad), slice(max(0, x - pad), x + w + pad))
+        gap = labels[roi] == lbl
+        dist = cv2.distanceTransform((~gap).astype(np.uint8), cv2.DIST_L2, 5)
+        near = mask[roi] & (dist > near_px - 1.5) & (dist <= near_px + 0.5)
+        far = mask[roi] & (dist > far_px - 2.0) & (dist <= far_px + 1.0)
+        if np.count_nonzero(near) < 8 or np.count_nonzero(far) < 8:
+            continue
+        # Upper quartile, because another reflection may lie next to this one
+        vivid = max(1.0, float(np.percentile(rgb_dist[roi][far], 75)))
+        rim_sharpness = float(np.median(rgb_dist[roi][near])) / vivid
+        if rim_sharpness < config.GLARE_MAX_RIM_SHARPNESS:
+            mask[roi] |= gap
+            filled += 1
+    return filled
+
+
+def _lace_leaf_mask(
+    norm_bgr: np.ndarray, mask: np.ndarray, calib_bool: np.ndarray, px_per_cm: float
+) -> tuple[np.ndarray | None, int]:
+    """Find lace-like (skeleton) leaves: thin dark veins enclosing many tiny gaps. Returns their filled outlines."""
+    gray = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2GRAY)
+    gray[calib_bool] = np.uint8(np.median(gray[::4, ::4]))
+    factor = min(1.0, config.LACE_WORK_PX_PER_CM / px_per_cm)
+    if factor < 1.0:
+        gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+    p = px_per_cm * factor
+    h, w = gray.shape
+    solid = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    veins = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, _disk(max(2, int(round(0.05 * p))))) > config.LACE_MIN_VEIN_DEPTH
+    net = cv2.morphologyEx((veins | (solid > 0)).astype(np.uint8), cv2.MORPH_CLOSE, _disk(max(1, int(round(0.02 * p)))))
+    net = _remove_small_objects_cc(net, int(round(0.5 * p * p))).astype(np.uint8)
+
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(net, connectivity=8)
+    out = np.zeros((h, w), dtype=np.uint8)
+    found = 0
+    for lbl in range(1, num):
+        x, y, cw, ch = (int(v) for v in stats[lbl, :4])
+        roi = (slice(y, y + ch), slice(x, x + cw))
+        part = (labels[roi] == lbl).astype(np.uint8)
+        contours, _ = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        full = np.zeros_like(part)
+        cv2.drawContours(full, contours, -1, 1, thickness=-1)
+        area_px = max(1, int(np.count_nonzero(full)))
+        area_cm2 = area_px / (p * p)
+        if area_cm2 < config.LACE_MIN_AREA_CM2:
+            continue
+        if np.count_nonzero(solid[roi] & full) > config.LACE_MAX_SOLID_FRACTION * area_px:
+            continue
+        gaps = cv2.connectedComponentsWithStats(((full > 0) & (part == 0)).astype(np.uint8), connectivity=4)[2]
+        small_gaps = np.count_nonzero(gaps[1:, cv2.CC_STAT_AREA] < config.LACE_MAX_GAP_CM2 * p * p)
+        if small_gaps >= config.LACE_MIN_GAPS_PER_CM2 * area_cm2:
+            out[roi] |= full
+            found += 1
+    if not found:
+        return None, 0
+    r = max(2, int(round(0.06 * p)))   # shave off loose vein ends around the outline
+    out = cv2.morphologyEx(cv2.copyMakeBorder(out, r, r, r, r, cv2.BORDER_REPLICATE), cv2.MORPH_OPEN, _disk(r))[r:-r, r:-r]
+    return cv2.resize(out, (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_LINEAR) > 0, found
+
+
+def _join_fragments(mask: np.ndarray, px_per_cm: float) -> None:
+    """Link a crumb to the leaf it broke off from with a 1 px line, so that it is not counted as another leaf."""
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=config.CC_CONNECTIVITY)
+    areas = stats[:, cv2.CC_STAT_AREA]
+    reach = max(2, int(round(config.FRAGMENT_MAX_GAP_CM * px_per_cm)))
+    for lbl in range(1, num):
+        if areas[lbl] > config.FRAGMENT_MAX_AREA_CM2 * px_per_cm**2:
+            continue
+        x, y, w, h = (int(v) for v in stats[lbl, :4])
+        y0, x0 = max(0, y - reach), max(0, x - reach)
+        roi = labels[y0 : y + h + reach, x0 : x + w + reach]
+        big = (areas[roi] * config.FRAGMENT_MAX_SHARE >= areas[lbl]) & (roi > 0) & (roi != lbl)
+        if not np.any(big):
+            continue
+        dist = cv2.distanceTransform((roi != lbl).astype(np.uint8), cv2.DIST_L2, 5)
+        dist[~big] = np.inf
+        by, bx = np.unravel_index(int(np.argmin(dist)), dist.shape)
+        if dist[by, bx] > reach:
+            continue
+        ys, xs = np.nonzero(roi == lbl)
+        k = int(np.argmin((ys - by) ** 2 + (xs - bx) ** 2))
+        line = np.zeros(roi.shape, dtype=np.uint8)
+        cv2.line(line, (int(bx), int(by)), (int(xs[k]), int(ys[k])), 1, 1)
+        mask[y0 : y + h + reach, x0 : x + w + reach] |= line > 0
+
+
 def segment_leaves(
     image_bgr: np.ndarray,
     px_per_cm: float,
@@ -226,104 +429,58 @@ def segment_leaves(
         norm_bgr = _normalize_illumination(blurred_bgr, calib_bool)  # type: ignore[call-arg]
     del blurred_bgr
 
-    # Step 3: Convert to CIELAB (uint8) and compute foreground-ness image with immediate array cleanup
-    lab_u8 = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2LAB)
-    L_u8 = lab_u8[..., 0]
-    a_u8 = lab_u8[..., 1]
-    b_u8 = lab_u8[..., 2]
+    # Step 3: Compare every pixel with this photo's paper
+    color, dark, rgb_dist, slope, color_threshold = _leaf_evidence(norm_bgr, calib_bool)
+    capped_dark = np.minimum(dark, 60.0)
+    very_dark = dark > config.SEG_VERY_DARK_L
+    needed = color_threshold + slope * capped_dark
+    del slope
+    looks_like_paper = (color <= color_threshold + config.COLOR_PER_DARK_LEAF * capped_dark) & ~very_dark
+    del capped_dark
 
-    non_calib = ~calib_bool
-    l_thresh = float(np.percentile(L_u8[non_calib], config.SEG_BG_PERCENTILE))
-    bg_sample_mask = non_calib & (L_u8 >= l_thresh)
-    if np.any(bg_sample_mask):
-        bg_L = float(np.median(L_u8[bg_sample_mask]))
-        bg_a = float(np.median(a_u8[bg_sample_mask]))
-        bg_b = float(np.median(b_u8[bg_sample_mask]))
-    else:
-        bg_L, bg_a, bg_b = 248.0, 128.0, 128.0
-    del bg_sample_mask
+    # Step 4: Keep regions that differ from paper and contain at least some clearly coloured or very dark tissue
+    differs = ((color > needed) | very_dark) & ~calib_bool
+    clear = ((color > needed + config.SEG_CLEAR_MARGIN) | very_dark) & differs
+    if np.any(clear):
+        # JPEG leaves a faint coloured fringe beside vivid leaves: ask for a visible share of the leaf's own contrast
+        typical = float(np.median(rgb_dist[clear]))
+        faint = rgb_dist < min(config.SEG_FRINGE_MAX_RGB, config.SEG_FRINGE_SHARE * typical)
+        differs &= ~faint
+        clear &= ~faint
+        del faint
+    num, labels = cv2.connectedComponents(differs.astype(np.uint8), connectivity=8)
+    keep = np.zeros(num, dtype=bool)
+    keep[np.unique(labels[clear])] = True
+    keep[0] = False
+    mask = keep[labels]
+    del labels, differs, clear
 
-    # Compute chroma_dist, lab_dist, exg, and foreground_score in-place to avoid temporary 96 MB buffers
-    chroma_dist = a_u8.astype(np.float64)
-    chroma_dist -= bg_a
-    b_diff = b_u8.astype(np.float64)
-    b_diff -= bg_b
-    np.hypot(chroma_dist, b_diff, out=chroma_dist)
-    del b_diff
+    # Step 5: Place the edges
+    allowed = ((color > 0.5 * needed) | (dark > 30.0)) & ~calib_bool
+    del color, dark, needed, very_dark
+    mask, edge_threshold = _refine_edges(mask, rgb_dist, allowed)
+    del allowed
 
-    L_chan = L_u8.astype(np.float64)
-    del lab_u8, L_u8, a_u8, b_u8
-
-    lab_dist = np.maximum(0.0, bg_L - L_chan)
-    np.square(lab_dist, out=lab_dist)
-    np.multiply(lab_dist, 0.35, out=lab_dist)
-    c_sq = np.square(chroma_dist)
-    np.multiply(c_sq, 2.2, out=c_sq)
-    lab_dist += c_sq
-    del c_sq
-    np.sqrt(lab_dist, out=lab_dist)
-
-    exg = norm_bgr[..., 1].astype(np.float64)
-    np.multiply(exg, 2.0, out=exg)
-    exg -= norm_bgr[..., 2].astype(np.float64)
-    exg -= norm_bgr[..., 0].astype(np.float64)
-    del norm_bgr
-    np.divide(exg, 255.0, out=exg)
-    np.maximum(exg, 0.0, out=exg)
-
-    foreground_score_clipped = lab_dist
-    np.multiply(foreground_score_clipped, config.SEG_WEIGHT_LAB_DIST, out=foreground_score_clipped)
-    exg_term = exg * (config.SEG_WEIGHT_EXG * 127.5)
-    foreground_score_clipped += exg_term
-    del exg_term
-    np.clip(foreground_score_clipped, 0.0, 255.0, out=foreground_score_clipped)
-
-    # Step 4: Compute shadow mask (12 MB bool) and free chroma_dist, exg, L_chan (288 MB) before Otsu
-    is_shadow = (
-        (
-            (chroma_dist < config.SHADOW_MAX_CHROMA_AB)
-            & (exg < config.SHADOW_MAX_EXG_NORM)
-            & (L_chan > config.SHADOW_MIN_LIGHTNESS_L)
-        )
-        | ((chroma_dist < 4.5) & (exg < 0.02))
-    )
-    del chroma_dist, exg, L_chan
-
-    # Step 5: Automatic threshold with Otsu's method
-    otsu_val = float(threshold_otsu(foreground_score_clipped[non_calib]))
-    otsu_mask_no_shadow = (foreground_score_clipped > otsu_val) & non_calib & (~is_shadow)
-
-    # Item 3: Refine anti-aliased edges within 3 px of the Otsu boundary using midpoint of interior & exterior means
-    rad_px = config.EDGE_REFINE_RADIUS_PX
-    k_edge = 2 * rad_px + 1
-    se_edge = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_edge, k_edge))
-    mask_u8 = otsu_mask_no_shadow.astype(np.uint8)
-    eroded = (cv2.erode(mask_u8, se_edge) > 0) & non_calib
-    dilated = (cv2.dilate(mask_u8, se_edge) > 0) & non_calib
-    del mask_u8
-    outside = (~dilated) & non_calib & (~is_shadow)
-
-    if np.any(eroded) and np.any(outside):
-        mean_in = float(np.mean(foreground_score_clipped[eroded]))
-        mean_out = float(np.mean(foreground_score_clipped[outside]))
-        edge_threshold = float(0.5 * (mean_in + mean_out))
-        boundary_band = (dilated ^ eroded) & non_calib & (~is_shadow)
-        mask_refined = otsu_mask_no_shadow
-        mask_refined[boundary_band] = foreground_score_clipped[boundary_band] > edge_threshold
-        del boundary_band
-    else:
-        edge_threshold = otsu_val
-        mask_refined = otsu_mask_no_shadow
-    del eroded, dilated, outside, is_shadow, non_calib
-
-    # Step 6: Conservative morphological cleanup using connectedComponentsWithStats (Item 6)
+    # Step 6: Remove specks, then decide which gaps are real holes
     px_per_cm2 = float(px_per_cm ** 2)
     min_speck_px = max(4, int(round(config.MIN_SPECK_AREA_CM2 * px_per_cm2)))
     max_hole_px = max(2, int(round(config.MAX_NOISE_HOLE_AREA_CM2 * px_per_cm2)))
-
-    cleaned_bool = _remove_small_objects_cc(mask_refined, min_size_px=min_speck_px)
-    del mask_refined
+    cleaned_bool = _remove_small_objects_cc(mask, min_size_px=min_speck_px)
+    del mask
     cleaned_bool = _remove_small_holes_cc(cleaned_bool, max_hole_px=max_hole_px)
+    cleaned_bool = _fill_dull_patches(cleaned_bool, looks_like_paper)
+    del looks_like_paper
+    glare_patches = _fill_glare(cleaned_bool, rgb_dist, px_per_cm)
+
+    lace_mask, lace_leaves = _lace_leaf_mask(norm_bgr, cleaned_bool, calib_bool, px_per_cm)
+    del norm_bgr
+    if lace_mask is not None:
+        cleaned_bool |= lace_mask
+        max_gap_px = int(round(config.LACE_MAX_GAP_CM2 * px_per_cm2))
+        cleaned_bool = _remove_small_holes_cc(cleaned_bool, max_hole_px=max_gap_px)
+        cleaned_bool = _remove_small_objects_cc(cleaned_bool, min_size_px=min_speck_px)
+    del lace_mask
+    _join_fragments(cleaned_bool, px_per_cm)
 
     # Step 7: Ensure calibration square is excluded
     cleaned_bool[calib_bool] = False
@@ -394,22 +551,31 @@ def segment_leaves(
         )
     del labels, stats
 
+    if not np.any(cleaned_bool):
+        glare_patches = lace_leaves = 0
+    if glare_patches > 0:
+        warnings.append(f"{glare_patches} shiny patch(es) inside the leaves counted as leaf area, check the outlines.")
+    if lace_leaves > 0:
+        warnings.append("lace-like leaf, the gaps between its veins are counted as leaf area.")
+
     final_mask = cleaned_bool.astype(np.uint8)
 
     if np.any(cleaned_bool) and np.any(~cleaned_bool & (~calib_bool)):
-        fg_mean = float(np.mean(foreground_score_clipped[cleaned_bool]))
-        bg_mean = float(np.mean(foreground_score_clipped[~cleaned_bool & (~calib_bool)]))
+        fg_mean = float(np.mean(rgb_dist[cleaned_bool]))
+        bg_mean = float(np.mean(rgb_dist[~cleaned_bool & (~calib_bool)]))
         contrast_score = float(fg_mean - bg_mean)
     else:
         contrast_score = 0.0
-    del foreground_score_clipped, cleaned_bool, calib_bool
+    del rgb_dist, cleaned_bool, calib_bool
 
     return SegmentationResult(
         leaf_mask=final_mask,
-        otsu_threshold=otsu_val,
+        color_threshold=color_threshold,
         edge_threshold=edge_threshold,
         border_objects_removed=border_objects_removed,
         contrast_score=contrast_score,
         extra_squares_removed=extra_seg_count,
+        glare_patches_filled=glare_patches,
+        lace_leaves=lace_leaves,
         warnings=warnings,
     )

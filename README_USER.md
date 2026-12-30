@@ -1,6 +1,6 @@
-# LeafArea & LAI Analyzer (v1.5.6) — User Guide for Researchers
+# LeafArea & LAI Analyzer (v1.6.0) — User Guide for Researchers
 
-Welcome to **LeafArea & LAI Analyzer v1.5.6**. This click-to-open desktop program measures one-sided leaf surface area ($\text{cm}^2$) and calculates the **Leaf Area Index ($\text{LAI}$)** automatically from photos or flatbed scans—with no terminal window, no manual clicking, no thresholding, and no ImageJ scale calibration required.
+Welcome to **LeafArea & LAI Analyzer v1.6.0**. This click-to-open desktop program measures one-sided leaf surface area ($\text{cm}^2$) and calculates the **Leaf Area Index ($\text{LAI}$)** automatically from photos or flatbed scans—with no terminal window, no manual clicking, no thresholding, and no ImageJ scale calibration required.
 
 All processing runs **100% offline on your own computer** (`127.0.0.1`). No Python installation is required, no internet connection is needed, and your research images never leave your machine.
 
@@ -12,9 +12,9 @@ Before installing, you can verify that your downloaded file is intact and unalte
 
 - **Windows (PowerShell):**
   ```powershell
-  Get-FileHash .\LeafAreaAnalyzer-Setup-v1.5.6.exe -Algorithm SHA256
+  Get-FileHash .\LeafAreaAnalyzer-Setup-v1.6.0.exe -Algorithm SHA256
   ```
-  *(Or in Command Prompt: `CertUtil -hashfile LeafAreaAnalyzer-Setup-v1.5.6.exe SHA256`)*
+  *(Or in Command Prompt: `CertUtil -hashfile LeafAreaAnalyzer-Setup-v1.6.0.exe SHA256`)*
 
 - **Linux (Terminal):**
   ```bash
@@ -26,7 +26,7 @@ Before installing, you can verify that your downloaded file is intact and unalte
 ## 2. How to Install and Open the Program
 
 ### Windows (Option A: Standard Installer — Recommended)
-1. Double-click **`LeafAreaAnalyzer-Setup-v1.5.6.exe`**.
+1. Double-click **`LeafAreaAnalyzer-Setup-v1.6.0.exe`**.
 2. **Note on the "Windows protected your PC" message:**
    Because this is free scientific research software distributed without a paid commercial code-signing certificate, Windows Defender SmartScreen may display a blue dialog saying *"Windows protected your PC"*.
    - Click **"More info"** (underneath the text).
@@ -35,13 +35,13 @@ Before installing, you can verify that your downloaded file is intact and unalte
 4. Leave **"Open Leaf Area Analyzer when setup finishes"** checked (or double-click the **LeafArea & LAI Analyzer** shortcut on your Desktop or in your Start Menu). The app opens directly in a clean standalone window with no console box.
 
 ### Windows (Option B: Portable ZIP — No Installation Needed)
-1. Right-click **`LeafAreaAnalyzer-v1.5.6-portable.zip`** and select **Extract All...**.
+1. Right-click **`LeafAreaAnalyzer-v1.6.0-portable.zip`** and select **Extract All...**.
 2. Open the extracted `LeafAreaAnalyzer` folder and double-click **`LeafAreaAnalyzer.exe`**.
 
 ### Linux (`x86_64` — Desktop Installer)
 1. Extract the release archive and run the per-user installer (never requires `sudo`):
    ```bash
-   tar -xzf LeafAreaAnalyzer-v1.5.6-linux-x86_64.tar.gz
+   tar -xzf LeafAreaAnalyzer-v1.6.0-linux-x86_64.tar.gz
    ./install_linux.sh
    ```
 2. `install_linux.sh` copies the application to `~/.local/opt/LeafAreaAnalyzer`, adds **Leaf Area & LAI Analyzer** to your desktop application menu (`~/.local/share/applications/leaf-area-analyzer.desktop`), and optionally places a clickable launcher on your `~/Desktop`.
@@ -54,12 +54,12 @@ Before installing, you can verify that your downloaded file is intact and unalte
 
 Accurate leaf area measurement depends on an accurate physical scale ($\text{pixels per cm}$):
 
-1. Open the **Calibration sheets** menu in the top bar of the app and click **Download** next to the **Blue 2.00 cm sheet** (or the **Red 2.00 cm sheet** if you are measuring blue or dark-purple objects).
+1. Click **Calibration sheets** in the top bar of the app, then **Download** next to the **Blue 2.00 cm sheet** (or the **Red 2.00 cm sheet** if you are measuring blue or dark-purple objects).
 2. In your PDF viewer's Print dialog, set **Page Sizing & Handling** to **100% / Actual Size** (`Scale = None`). **Do NOT select "Fit to Page" or "Shrink Oversized Pages"**, as that shrinks the square by 3–6%.
 3. **Mandatory Ruler Check:** After printing, take a millimeter ruler and measure:
    - The **10.00 cm Verification Scale Bar** at the bottom of the sheet—it must measure exactly **10.0 cm (100.0 mm)**.
    - The solid **Calibration Square**—it must measure exactly **2.00 cm × 2.00 cm (20.0 mm × 20.0 mm)**.
-   If your printer scaled the sheet slightly (for example, the square measures `1.96 cm`), simply enter `1.96` in the **Side length (cm)** box under **Calibration square** in the app.
+   If your printer scaled the sheet slightly (for example, the square measures `1.96 cm`), simply enter `1.96` in the **cm side** box under **Calibration square** in the app.
 4. **One Square Per Photo:** Use **only one** calibration square per photo, and keep the other sheet's square out of the camera frame.
 
 ---
@@ -75,19 +75,20 @@ Accurate leaf area measurement depends on an accurate physical scale ($\text{pix
 
 ## 5. Running an Analysis & Reading the Results
 
-1. Drag and drop one or more leaf photos into the upload box (you can upload a batch of images from the same plot/sample together).
+1. Drag and drop one or more leaf photos into the window, or click **Choose photos** (you can upload a batch of images from the same plot/sample together).
 2. Confirm the **Calibration square** settings (default side length `2.00 cm`, colour `Blue`).
-3. *(Optional)* To calculate **Leaf Area Index (LAI)**, choose a **Calculation mode**:
+3. *(Optional)* To calculate **Leaf Area Index (LAI)**, choose an option under **Leaf Area Index**:
    - **Ground area:** enter the total ground area ($\text{m}^2$) represented by the harvested leaves, or
-   - **Plants × area per plant:** enter the **Number of plants** and the **Area per plant ($\text{m}^2$)**.
+   - **Plants × area per plant:** enter the number of plants and the ground area of one plant in $\text{m}^2$.
    - **Leaf area only** (default) skips LAI and reports areas in $\text{cm}^2$.
-4. Click **Analyze**.
+4. Click **Analyze photo** (or **Analyze … photos**). Leaves are outlined on the photo. Scroll to zoom, drag to move, and click a leaf for its details.
+5. If no square is found, choose **Set the scale by hand** and drag the two ends onto something of known length, such as a ruler.
 
 ### Reading the CSV and Excel (`.xlsx`) Exports
 Click **Download CSV** or **Download Excel** to save a permanent spreadsheet record containing:
 - **One row per detected leaf** (`Leaf_Number = 1, 2, ...`) with its exact `Leaf_Area_cm2`, `Pixel_Count`, `Length_cm`, `Width_cm`, `Perimeter_cm`, `Solidity`, `Centroid_X_px`, `Centroid_Y_px`, and `Possible_Touching_Leaves` (`Yes`/`No`), plus
 - **A final `TOTAL` row** summarizing the total leaf area, pixel count, and sample LAI,
-- Full audit metadata on every row: `Scale_px_per_cm`, `Scale_Area_px_per_cm`, `Scale_Edge_px_per_cm`, `Calibration_Method`, `Otsu_Threshold`, `Edge_Threshold`, `Confidence`, `Warnings`, `Software_Version` (`LeafArea & LAI Analyzer v1.5.6`), and `Date_Time_UTC`.
+- Full audit metadata on every row: `Scale_px_per_cm`, `Scale_Area_px_per_cm`, `Scale_Edge_px_per_cm`, `Calibration_Method`, `Color_Threshold`, `Edge_Threshold`, `Confidence`, `Warnings`, `Software_Version` (`LeafArea & LAI Analyzer v1.6.0`), and `Date_Time_UTC`.
 
 ---
 
